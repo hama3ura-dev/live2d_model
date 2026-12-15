@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="ja" data-model="nanachi.p2lrt">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#1b1d2b">
+<title>ナナチ - Live2D ビューア</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; height: 100%; overflow: hidden;
+    background: radial-gradient(120% 80% at 50% 30%, #3a3f63 0%, #1b1d2b 70%);
+    font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+    overscroll-behavior: none; touch-action: none; user-select: none; -webkit-user-select: none;
+  }
+  #stage { position: fixed; inset: 0; width: 100vw; height: 100dvh; display: block; touch-action: none; }
+  #fx { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
+  .pop {
+    position: absolute; font-size: 28px; transform: translate(-50%, -50%);
+    animation: pop 1s ease-out forwards; text-shadow: 0 2px 6px rgba(0,0,0,.4);
+  }
+  @keyframes pop {
+    0% { opacity: 0; transform: translate(-50%, -30%) scale(.6); }
+    20% { opacity: 1; transform: translate(-50%, -60%) scale(1.1); }
+    100% { opacity: 0; transform: translate(-50%, -160%) scale(1); }
+  }
+  #start {
+    position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: flex-end;
+    padding: 0 24px calc(48px + env(safe-area-inset-bottom)); gap: 10px;
+    background: linear-gradient(transparent 55%, rgba(0,0,0,.55));
+    color: #fff; text-align: center;
+  }
+  #start button {
+    font: inherit; font-size: 18px; font-weight: 600; padding: 14px 32px; border-radius: 999px; border: 0;
+    background: #ffd36e; color: #2a2238; box-shadow: 0 6px 20px rgba(0,0,0,.35);
+  }
+  #start small { opacity: .8; font-size: 13px; line-height: 1.6; }
+  #msg {
+    position: fixed; left: 50%; top: calc(16px + env(safe-area-inset-top)); transform: translateX(-50%);
+    padding: 8px 14px; border-radius: 10px; background: rgba(0,0,0,.55); color: #fff; font-size: 13px;
+    max-width: 92vw; display: none; white-space: pre-line;
+  }
+  #debug {
+    position: fixed; left: 8px; bottom: calc(8px + env(safe-area-inset-bottom)); max-width: 70vw;
+    padding: 6px 8px; border-radius: 6px; background: rgba(0,0,0,.6); color: #cfe; font: 11px/1.4 ui-monospace, monospace;
+    display: none; white-space: pre-wrap; pointer-events: none;
+  }
+  #zones { position: fixed; inset: 0; width: 100vw; height: 100dvh; pointer-events: none; display: none; }
+  #back {
+    position: fixed; z-index: 10; left: calc(10px + env(safe-area-inset-left)); top: calc(10px + env(safe-area-inset-top));
+    width: 40px; height: 40px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+    background: rgba(0,0,0,.35); color: #fff; text-decoration: none; font-size: 20px; line-height: 1;
+    opacity: .7; transition: opacity .15s, background .15s; touch-action: manipulation;
+  }
+  #back:hover, #back:focus-visible { opacity: 1; background: rgba(0,0,0,.55); outline: none; }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<svg id="zones"></svg>
+<div id="fx"></div>
+<div id="msg"></div>
+<div id="debug"></div>
+<div id="start">
+  <button id="startBtn" type="button">さわってみる</button>
+  <small>頭・おなか・しっぽをタップ／なでなでしてみてね</small>
+</div>
+<a id="back" href="../" aria-label="トップに戻る" title="トップに戻る">←</a>
+<script type="module" src="../common/app.js"></script>
+</body>
+</html>

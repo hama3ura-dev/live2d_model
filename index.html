@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1b1d2b">
+<title>Live2D ビューア</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; min-height: 100%;
+    background: radial-gradient(120% 80% at 50% 30%, #3a3f63 0%, #1b1d2b 70%) fixed;
+    color: #fff; font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+  }
+  main {
+    min-height: 100dvh; display: flex; flex-direction: column; justify-content: center; gap: 20px;
+    padding: calc(20px + env(safe-area-inset-top)) 16px calc(20px + env(safe-area-inset-bottom));
+    max-width: 960px; margin: 0 auto;
+  }
+  h1 { margin: 0; font-size: 20px; font-weight: 600; text-align: center; }
+  .cards { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  a.card {
+    display: flex; flex-direction: column; border-radius: 16px; overflow: hidden; text-decoration: none; color: inherit;
+    background: rgba(255,255,255,.06); box-shadow: 0 8px 24px rgba(0,0,0,.35);
+    transition: transform .15s ease, box-shadow .15s ease;
+  }
+  a.card:hover, a.card:focus-visible { transform: translateY(-3px); box-shadow: 0 12px 30px rgba(0,0,0,.45); outline: none; }
+  a.card:active { transform: scale(.98); }
+  .card img { display: block; width: 100%; aspect-ratio: 3 / 4; object-fit: contain; background: #fff; }
+  .card span { padding: 12px 8px 14px; text-align: center; font-size: 16px; font-weight: 600; }
+  p { margin: 0; text-align: center; font-size: 13px; opacity: .75; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Live2D ビューア</h1>
+  <div class="cards">
+    <a class="card" href="nanachi/">
+      <img src="nanachi/thumb.jpg" alt="ナナチの元の絵">
+      <span>ナナチ</span>
+    </a>
+    <a class="card" href="test_model/">
+      <img src="test_model/thumb.jpg" alt="テストモデルの元の絵">
+      <span>テストモデル</span>
+    </a>
+  </div>
+  <p>絵をタップすると動くモデルが開きます</p>
+</main>
+</body>
+</html>
