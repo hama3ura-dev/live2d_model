@@ -1,6 +1,7 @@
 // スマホ縦画面用 Live2D ビューア（PSD2Live の Web 書き出し .p2lrt を再生）
 //   - 何もしないとき: 呼吸・まばたき・小さな揺れ・しっぽのゆらゆら
 //   - 頭 / おなか / しっぽ をタップ・なでると反応
+//   - 両手バタバタ（ParamArmFlapL/R があるモデル）: 頭をタップしたときと、待機中にときどき
 // モデルは ?model=model/xxx.p2lrt で切り替え（既定は CONFIG.model）。?debug=1 で判定範囲を表示。
 import { P2LPlayer } from "./p2l.js";
 
@@ -75,6 +76,8 @@ const findParams = (re) => player.parameters.filter((id) => re.test(id));
 // しっぽ: 物理演算の出力（ParamAnimalTail_* など）は毎フレーム上書きされるので、
 // 物理に関係しない専用パラメータ ParamTailWag があればそれだけを動かす
 const tailParams = has("ParamTailWag") ? ["ParamTailWag"] : findParams(/tail|shippo|尻尾/i);
+// 腕のバタバタ: 肩を中心に回す専用パラメータ（-1 で上、+1 で下）
+const flapParams = ["ParamArmFlapL", "ParamArmFlapR"].filter(has);
 const findExpression = (re) => player.expressions.find((id) => re.test(id)) ?? null;
 const EXP = {
   happy: findExpression(/smile|happy|joy|笑/i),
@@ -201,8 +204,16 @@ const state = {
   stroke: 0, // なでなでの強さ 0..1
   look: { x: 0, y: 0, tx: 0, ty: 0 },
   tailBoost: 0, // しっぽの振れ幅ブースト
+  flap: null, // 両手バタバタ { t0, dur }
+  nextIdleFlap: now() + 8 + Math.random() * 8, // 待機中に自分からバタバタする時刻
   lastExpression: null,
 };
+
+// 両手を上下にバタバタさせる（腕のパラメータがないモデルでは何もしない）
+function flap(dur = 1.6) {
+  if (!flapParams.length) return;
+  state.flap = { t0: now(), dur };
+}
 
 function setExpression(id) {
   if (id === state.lastExpression) return;
@@ -216,7 +227,7 @@ function react(kind, x, y) {
   if (cur && cur.kind === kind && t - cur.t0 < 0.25) return; // 連打の重複を抑える
   const dur = { head: 1.8, belly: 1.6, tail: 2.2 }[kind];
   state.reaction = { kind, t0: t, dur };
-  if (kind === "head") { setExpression(EXP.happy); pop(x, y, "♪"); }
+  if (kind === "head") { setExpression(EXP.happy); pop(x, y, "♪"); flap(); } // うれしくてバタバタ
   if (kind === "belly") { setExpression(EXP.shy ?? EXP.surprised); pop(x, y, "!?"); vibrate(30); }
   if (kind === "tail") { state.tailBoost = 1; setExpression(EXP.surprised ?? EXP.happy); pop(x, y, "!"); vibrate([20, 40, 20]); }
 }
@@ -334,6 +345,23 @@ function frame(ms) {
   if (mouthForm) setN("ParamMouthForm", mouthForm);
   if (mouthOpen != null) setN("ParamMouthOpenY", mouthOpen);
   tailParams.forEach((id, i) => setN(id, Math.sin(t * tailSpeed - i * 0.8) * tailAmp));
+  // 両手バタバタ: 待機中もときどき自分から。上寄り（-1 が上）に素早く振る
+  if (flapParams.length) {
+    if (!state.flap && !state.reaction && !pointer && now() > state.nextIdleFlap) {
+      flap(1.4);
+      state.nextIdleFlap = now() + 12 + Math.random() * 10;
+    }
+    let arm = 0;
+    if (state.flap) {
+      const p = (now() - state.flap.t0) / state.flap.dur;
+      if (p >= 1) state.flap = null;
+      else {
+        const k = Math.min(1, p * 6, (1 - p) * 4); // 立ち上がりと終わりをなめらかに
+        arm = (-0.35 + Math.sin((now() - state.flap.t0) * Math.PI * 2 * 3.2) * 0.65) * k;
+      }
+    }
+    flapParams.forEach((id) => set(id, arm));
+  }
   // しっぽにパラメータがない（物理だけの）モデルでは横風でゆらす
   if (!tailParams.length && player.wind) player.wind(Math.sin(t * tailSpeed) * tailAmp * 2, 0);
 
@@ -360,4 +388,4 @@ function frame(ms) {
 requestAnimationFrame(frame);
 
 // デバッグ・確認用
-window.viewer = { player, regionAt, react, state };
+window.viewer = { player, regionAt, react, flap, state };
