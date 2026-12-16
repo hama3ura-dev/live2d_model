@@ -73,8 +73,8 @@ const P = new Set(player.parameters);
 const has = (id) => P.has(id);
 const ranges = Object.fromEntries(player.parameterRanges().map((r) => [r.id, r]));
 const findParams = (re) => player.parameters.filter((id) => re.test(id));
-// しっぽ: 物理演算の出力（ParamAnimalTail_* など）は毎フレーム上書きされるので、
-// 物理に関係しない専用パラメータ ParamTailWag があればそれだけを動かす
+// しっぽ: 付け根を中心に回す専用パラメータ ParamTailWag があればそれで大きく振る
+// （物理演算のパラメータは毎フレーム上書きされ、ほとんど動かないため）
 const tailParams = has("ParamTailWag") ? ["ParamTailWag"] : findParams(/tail|shippo|尻尾/i);
 // 腕のバタバタ: 肩を中心に回す専用パラメータ（-1 で上、+1 で下）
 const flapParams = ["ParamArmFlapL", "ParamArmFlapR"].filter(has);
@@ -204,6 +204,7 @@ const state = {
   stroke: 0, // なでなでの強さ 0..1
   look: { x: 0, y: 0, tx: 0, ty: 0 },
   tailBoost: 0, // しっぽの振れ幅ブースト
+  tailPhase: 0, // しっぽの振りの位相（速さが変わってもなめらかに）
   flap: null, // 両手バタバタ { t0, dur }
   nextIdleFlap: now() + 8 + Math.random() * 8, // 待機中に自分からバタバタする時刻
   lastExpression: null,
@@ -228,7 +229,7 @@ function react(kind, x, y) {
   const dur = { head: 1.8, belly: 1.6, tail: 2.2 }[kind];
   state.reaction = { kind, t0: t, dur };
   if (kind === "head") { setExpression(EXP.happy); pop(x, y, "♪"); flap(); } // うれしくてバタバタ
-  if (kind === "belly") { setExpression(EXP.shy ?? EXP.surprised); pop(x, y, "!?"); vibrate(30); }
+  if (kind === "belly") { setExpression(null); pop(x, y, "!?"); vibrate(30); } // 表情はフレームごとに直接つける（目をつむって O の口）
   if (kind === "tail") { state.tailBoost = 1; setExpression(EXP.surprised ?? EXP.happy); pop(x, y, "!"); vibrate([20, 40, 20]); }
 }
 
@@ -291,8 +292,8 @@ function frame(ms) {
   let bodyX = Math.sin(t * 0.6 + 0.5) * 0.08;
   let bodyY = 0;
   let bodyZ = Math.sin(t * 0.45 - 0.6) * 0.08;
-  let eyeOpen = null, eyeSmile = 0, cheek = 0, mouthForm = 0, mouthOpen = null;
-  let tailAmp = 0.35, tailSpeed = 1.6;
+  let eyeOpen = null, eyeSmile = 0, cheek = 0, mouthForm = 0, mouthOpen = null, mouthO = 0;
+  let tailAmp = 0.35, tailSpeed = 4; // 速さは角速度（rad/秒）
 
   // 反応
   const r = state.reaction;
@@ -307,13 +308,16 @@ function frame(ms) {
         angleZ += Math.sin(t * 3) * 0.35 * k; // うれしそうに首をかしげる
         angleY += -0.25 * k;
         eyeSmile = k; eyeOpen = 1 - 0.7 * k; mouthForm = k; cheek = 0.6 * k;
-        tailAmp = 0.6; tailSpeed = 3.2;
+        tailAmp = 0.7; tailSpeed = 12;
       } else if (r.kind === "belly") {
         bodyY += -0.6 * k; // びくっと身を引く
         angleY += 0.4 * k;
         bodyZ += Math.sin(t * 14) * 0.15 * k * (1 - p);
-        cheek = k; mouthOpen = 0.4 * k;
-        tailAmp = 0.7; tailSpeed = 4;
+        // おへそ: 目をぎゅっとつむって口を O の形に（すぐ閉じて、終わりにゆっくり戻す）
+        const kk = Math.min(1, p * 8, (1 - p) * 3);
+        eyeOpen = 1 - kk; mouthO = kk; mouthOpen = 0.5 * kk; mouthForm = -0.6 * kk;
+        cheek = kk;
+        tailAmp = 0.8; tailSpeed = 14;
       } else if (r.kind === "tail") {
         angleX += -0.5 * k; // 振り返るように
         bodyX += -0.4 * k;
@@ -330,7 +334,7 @@ function frame(ms) {
   // しっぽ: 普段はゆらゆら、触られたら大きく振る
   if (state.tailBoost > 0) {
     tailAmp = Math.max(tailAmp, state.tailBoost);
-    tailSpeed = Math.max(tailSpeed, 7 * state.tailBoost);
+    tailSpeed = Math.max(tailSpeed, 24 * Math.min(1, state.tailBoost * 1.5)); // バタバタバタ（約 4 回/秒）
     state.tailBoost = Math.max(0, state.tailBoost - dt * 0.5);
   }
   setN("ParamAngleX", angleX);
@@ -340,11 +344,14 @@ function frame(ms) {
   setN("ParamBodyAngleY", bodyY);
   setN("ParamBodyAngleZ", bodyZ);
   if (eyeOpen != null) { setN("ParamEyeLOpen", eyeOpen - 1); setN("ParamEyeROpen", eyeOpen - 1); }
-  if (eyeSmile > 0) { setN("ParamEyeLSmile", eyeSmile); setN("ParamEyeRSmile", eyeSmile); }
-  if (cheek > 0) setN("ParamCheek", cheek);
-  if (mouthForm) setN("ParamMouthForm", mouthForm);
-  if (mouthOpen != null) setN("ParamMouthOpenY", mouthOpen);
-  tailParams.forEach((id, i) => setN(id, Math.sin(t * tailSpeed - i * 0.8) * tailAmp));
+  // 毎フレーム必ず書く（0 のときも書かないと、反応の終わりの値が残って半目などになる）
+  setN("ParamEyeLSmile", eyeSmile); setN("ParamEyeRSmile", eyeSmile);
+  setN("ParamCheek", cheek);
+  setN("ParamMouthForm", mouthForm);
+  setN("ParamMouthOpenY", mouthOpen ?? 0);
+  setN("ParamO", mouthO); setN("ParamMouthFunnel", mouthO);
+  state.tailPhase += Math.min(dt, 0.1) * tailSpeed;
+  tailParams.forEach((id, i) => setN(id, Math.sin(state.tailPhase - i * 0.8) * tailAmp));
   // 両手バタバタ: 待機中もときどき自分から。上寄り（-1 が上）に素早く振る
   if (flapParams.length) {
     if (!state.flap && !state.reaction && !pointer && now() > state.nextIdleFlap) {
@@ -363,7 +370,7 @@ function frame(ms) {
     flapParams.forEach((id) => set(id, arm));
   }
   // しっぽにパラメータがない（物理だけの）モデルでは横風でゆらす
-  if (!tailParams.length && player.wind) player.wind(Math.sin(t * tailSpeed) * tailAmp * 2, 0);
+  if (!tailParams.length && player.wind) player.wind(Math.sin(state.tailPhase) * tailAmp * 2, 0);
 
   // 視線: 触れている方向、離すと正面へ
   const L = state.look;

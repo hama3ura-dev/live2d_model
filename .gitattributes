@@ -1,0 +1,8 @@
+# テキストは取り出すとき CRLF にそろえる（リポジトリ内は LF で保存）
+* text=auto eol=crlf
+
+# バイナリ
+*.png binary
+*.jpg binary
+*.wasm binary
+*.p2lrt binary
