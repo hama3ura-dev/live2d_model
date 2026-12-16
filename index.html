@@ -32,6 +32,7 @@
   }
   h1 { margin: 0; font-size: 20px; font-weight: 600; text-align: center; }
   .cards { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  @media (min-width: 600px) { .cards { grid-template-columns: repeat(3, 1fr); } }
   a.card {
     display: flex; flex-direction: column; border-radius: 16px; overflow: hidden; text-decoration: none; color: inherit;
     background: rgba(255,255,255,.06); box-shadow: 0 8px 24px rgba(0,0,0,.35);
@@ -51,6 +52,10 @@
     <a class="card" href="nanachi/">
       <img src="nanachi/thumb.jpg" alt="ナナチの元の絵">
       <span>ナナチ</span>
+    </a>
+    <a class="card" href="pink_cat/">
+      <img src="pink_cat/thumb.jpg" alt="長ぬこの元の絵">
+      <span>長ぬこ</span>
     </a>
     <a class="card" href="test_model/">
       <img src="test_model/thumb.jpg" alt="テストモデルの元の絵">

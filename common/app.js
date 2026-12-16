@@ -81,13 +81,27 @@ const ranges = Object.fromEntries(player.parameterRanges().map((r) => [r.id, r])
 const findParams = (re) => player.parameters.filter((id) => re.test(id));
 // しっぽ: 付け根を中心に回す専用パラメータ ParamTailWag があればそれで大きく振る
 // （物理演算のパラメータは毎フレーム上書きされ、ほとんど動かないため）
-const tailParams = has("ParamTailWag") ? ["ParamTailWag"] : findParams(/tail|shippo|尻尾/i);
+// PSD2Live のボーンで作ったモデルは「しっぽ振り」(ParamSkelTailSwing) で振る
+const tailParams = has("ParamTailWag") ? ["ParamTailWag"] : has("ParamSkelTailSwing") ? ["ParamSkelTailSwing"] : findParams(/tail|shippo|尻尾/i);
 // 腕のバタバタ: 肩を中心に回す専用パラメータ（-1 で上、+1 で下）
 const flapParams = ["ParamArmFlapL", "ParamArmFlapR"].filter(has);
 // 耳のピクピク: 付け根を中心に回す専用パラメータ（+1 で耳先が外向き）
 const earParams = ["ParamEarL", "ParamEarR"].filter(has);
 // 耳のメッシュ（耳パラメータがあるモデルだけ、耳を頭とは別の部位にする）
 const earMeshes = earParams.length ? player.meshIds.map((id, m) => (/(?<!w)ears?(?:[LR_-]|$)|耳/i.test(id) ? m : -1)).filter((m) => m >= 0) : [];
+// 部位ごとに動かせるモデル（長ぬこなど）: 手・足・シャツのすそ・アホ毛を、それぞれ単独で動かす
+//   腕・足: PSD2Live のボーン（ParamArmRA 上腕 / ParamArmRB 前腕、ParamLegRA ふともも / ParamLegRB すね / ParamFootR 足、単位は度）
+//   ParamHemSway すそ（-1..1）/ ParamAhogeHop アホ毛（-1..1）
+// ページが <html data-reactions="naganuko"> なら、頭とおなかの反応も長ぬこ用にする
+const STYLE = document.documentElement.dataset.reactions || "";
+const SKEL_ARMS = has("ParamArmRA") && has("ParamArmLA");
+const SKEL_LEGS = has("ParamLegRA") && has("ParamLegLA");
+const meshIdx = (re) => player.meshIds.map((id, m) => (re.test(id) ? m : -1)).filter((m) => m >= 0);
+const topMeshes = has("ParamHemSway") ? meshIdx(/topwear/i) : [];
+const armMeshes = SKEL_ARMS ? meshIdx(/handwear|arm/i) : [];
+const legMeshes = SKEL_LEGS ? meshIdx(/legwear|footwear|^ArtMesh(?:Leg|Foot)/i) : [];
+// 体の前にある頭のパーツ（前髪など）を触ったときは、シャツより頭を優先する
+const frontHeadMeshes = topMeshes.length ? meshIdx(/front|face|(?<!w)ear|eye|brow|mouth|nose|headwear/i) : [];
 const findExpression = (re) => player.expressions.find((id) => re.test(id)) ?? null;
 const EXP = {
   happy: findExpression(/smile|happy|joy|笑/i),
@@ -174,8 +188,28 @@ const meshPart = player.meshIds.map((id) => {
   return null;
 });
 
+// 向かって左がキャラの右（R）
+function sideOf(m) {
+  const b = meshBox(m);
+  return b && (b.x0 + b.x1) / 2 < player.width / 2 ? "R" : "L";
+}
+// 手・足・シャツ（すそ／おなか）。専用パラメータがないモデルでは null
+function limbAt(x, y) {
+  if (frontHeadMeshes.some((m) => meshContains(m, x, y))) return null;
+  for (const m of topMeshes) {
+    if (!meshContains(m, x, y)) continue;
+    const b = meshBox(m);
+    return y > b.y1 - (b.y1 - b.y0) * 0.12 ? "hem" : "twist"; // 下の 12% がすそ
+  }
+  for (const m of armMeshes) if (meshContains(m, x, y)) return "arm" + sideOf(m);
+  for (const m of legMeshes) if (meshContains(m, x, y)) return "leg" + sideOf(m);
+  return null;
+}
+
 function regionAt(clientX, clientY) {
   const [x, y] = player.toRig(clientX, clientY);
+  const limb = limbAt(x, y);
+  if (limb) return limb;
   // 0) おへその円（後ろ髪などが体の後ろまで広がっていても、ここが最優先）
   if (NAVEL && Math.hypot(x - NAVEL.x, y - NAVEL.y) <= NAVEL.r) return "belly";
   // 0') 耳（頭のヒットエリアより先に見る）
@@ -202,8 +236,12 @@ function drawZones() {
   if (!DEBUG) return;
   zonesSvg.style.display = "block";
   const { scale, left, top } = player.layout();
-  const colors = { head: "#6cf", belly: "#fc6", tail: "#f6c", ear: "#9f6" };
+  const colors = { head: "#6cf", belly: "#fc6", tail: "#f6c", ear: "#9f6", limb: "#f96" };
   let out = "";
+  for (const m of [...topMeshes, ...armMeshes, ...legMeshes]) {
+    const b = meshBox(m);
+    if (b) out += `<rect x="${b.x0 * scale + left}" y="${b.y0 * scale + top}" width="${(b.x1 - b.x0) * scale}" height="${(b.y1 - b.y0) * scale}" fill="none" stroke="${colors.limb}" stroke-dasharray="4 3"/>`;
+  }
   for (let m = 0; m < meshPart.length; m++) {
     const part = meshPart[m];
     const b = part && meshBox(m);
@@ -224,6 +262,7 @@ const state = {
   tailPhase: 0, // しっぽの振りの位相（速さが変わってもなめらかに）
   flap: null, // 両手バタバタ { t0, dur }
   ear: null, // 耳のピクピク { t0 }
+  limb: {}, // 手・足・すそ・アホ毛の動き始めの時刻 { armR, armL, legR, legL, hem, ahoge }
   nextIdleFlap: now() + 8 + Math.random() * 8, // 待機中に自分からバタバタする時刻
   lastExpression: null,
 };
@@ -245,6 +284,17 @@ function earPose(e) {
   return bump(0.07, 0.05, 1) + bump(0.4, 0.04, 0.75) + bump(0.54, 0.04, 0.75);
 }
 
+// 手・足・すそ・アホ毛の動きの長さ（秒）
+const LIMB_DUR = { armR: 1.8, armL: 1.8, legR: 1.9, legL: 1.5, hem: 2.4, ahoge: 2.2 };
+// 動き始めからの経過秒（終わったら null）
+function limbTime(kind) {
+  const t0 = state.limb[kind];
+  if (t0 == null) return null;
+  const e = now() - t0;
+  if (e > LIMB_DUR[kind]) { state.limb[kind] = null; return null; }
+  return e;
+}
+
 function setExpression(id) {
   if (id === state.lastExpression) return;
   state.lastExpression = id;
@@ -258,10 +308,22 @@ function react(kind, x, y) {
     twitchEars(); pop(x, y, "!"); vibrate([10, 60, 10, 30, 10]);
     return;
   }
+  if (LIMB_DUR[kind]) { // 手・足・すそは、それぞれ単独で動く（ほかの反応と重なってよい）
+    const t0 = state.limb[kind];
+    if (t0 != null && t - t0 < 0.35) return;
+    state.limb[kind] = t;
+    pop(x, y, kind === "hem" ? "～" : kind.startsWith("leg") ? "♪" : "!");
+    vibrate(15);
+    return;
+  }
   const cur = state.reaction;
   if (cur && cur.kind === kind && t - cur.t0 < 0.25) return; // 連打の重複を抑える
-  const dur = { head: 1.8, belly: 1.6, tail: 2.2 }[kind];
+  const NAGA = STYLE === "naganuko";
+  if (NAGA && kind === "belly") kind = "twist"; // 体のヒットエリアに当たったときも、よじる反応にする
+  const dur = { head: NAGA ? 2.8 : 1.8, belly: 1.6, tail: 2.2, twist: 2.4 }[kind];
   state.reaction = { kind, t0: t, dur };
+  if (kind === "head" && NAGA) { setExpression(null); state.limb.ahoge = t; pop(x, y, "!"); vibrate([15, 40, 15]); return; }
+  if (kind === "twist") { setExpression(null); pop(x, y, "♪"); vibrate(20); return; }
   if (kind === "head") { setExpression(EXP.happy); pop(x, y, "♪"); flap(); } // うれしくてバタバタ
   if (kind === "belly") { setExpression(null); pop(x, y, "!?"); vibrate(30); } // 表情はフレームごとに直接つける（目をつむって O の口）
   if (kind === "tail") { state.tailBoost = 1; setExpression(EXP.surprised ?? EXP.happy); pop(x, y, "!"); vibrate([20, 40, 20]); }
@@ -328,6 +390,9 @@ function frame(ms) {
   let bodyY = 0;
   let bodyZ = Math.sin(t * 0.45 - 0.6) * 0.08;
   let eyeOpen = null, eyeSmile = 0, cheek = 0, mouthForm = 0, mouthOpen = null, mouthO = 0;
+  let mouthA = 0, brow = 0, upperBody = 0;
+  let hem = Math.sin(t * 0.9) * 0.12; // すそ: 普段もほんの少しゆれる
+  let ahoge = Math.sin(t * 1.4) * 0.12; // アホ毛: 普段もほんの少しゆれる
   let tailAmp = 0.35, tailSpeed = 4; // 速さは角速度（rad/秒）
 
   // 反応
@@ -339,7 +404,34 @@ function frame(ms) {
       setExpression(null);
     } else {
       const k = pulse(p);
-      if (r.kind === "head") {
+      const e = now() - r.t0;
+      if (r.kind === "head" && STYLE === "naganuko") {
+        // 頭をゆっくり左右にゆらす
+        const sway = Math.sin(e * Math.PI * 2 * 0.45) * Math.min(1, e * 3, (1 - p) * 4);
+        angleZ += sway * 0.7;
+        angleX += sway * 0.3;
+        // 目を大きく（最初の 1/3）→ 目をとじて口を大きくあける → ゆっくり戻す
+        const W = 0.32;
+        if (p < W) {
+          const wide = Math.min(1, p * 8);
+          eyeOpen = 1 + 0.9 * wide;
+          brow = 0.8 * wide;
+        } else {
+          const shut = Math.min(1, (p - W) * 10, (1 - p) * 5);
+          eyeOpen = 1 - shut;
+          mouthOpen = shut; mouthA = shut;
+          brow = 0.8 * Math.max(0, 1 - (p - W) * 10);
+        }
+        tailAmp = 0.6; tailSpeed = 10;
+      } else if (r.kind === "twist") {
+        // おなか: くすぐったそうに体をよじる（体と頭を逆向きにひねる）
+        const tw = Math.sin(e * Math.PI * 2 * 0.8) * k;
+        bodyX += 0.9 * tw; bodyZ += 0.4 * tw;
+        upperBody = 12 * tw; // ボーンのあるモデルは上半身を腰からひねる（度）
+        angleX += -0.6 * tw; angleZ += -0.25 * tw;
+        hem += 0.35 * Math.sin(e * Math.PI * 2 * 0.8 - 0.8) * k; // すそが少し遅れてついてくる
+        eyeSmile = 0.5 * k; mouthForm = 0.6 * k; cheek = 0.4 * k;
+      } else if (r.kind === "head") {
         angleZ += Math.sin(t * 3) * 0.35 * k; // うれしそうに首をかしげる
         angleY += -0.25 * k;
         eyeSmile = k; eyeOpen = 1 - 0.7 * k; mouthForm = k; cheek = 0.6 * k;
@@ -385,6 +477,44 @@ function frame(ms) {
   setN("ParamMouthForm", mouthForm);
   setN("ParamMouthOpenY", mouthOpen ?? 0);
   setN("ParamO", mouthO); setN("ParamMouthFunnel", mouthO);
+  if (STYLE === "naganuko") { // ほかのモデルでは待機モーションの眉などを上書きしない
+    set("ParamSkelUpperBody", upperBody);
+    // 口の開閉は待機モーションに上書きされるため、ランタイムのリップシンクで開ける
+    player.lipSync(mouthOpen ?? 0);
+    setN("ParamA", mouthA);
+    setN("ParamBrowLY", brow); setN("ParamBrowRY", brow);
+  }
+  // 手・足・すそ・アホ毛（専用パラメータがあるモデルだけ）
+  if (SKEL_ARMS || SKEL_LEGS || has("ParamHemSway") || has("ParamAhogeHop")) {
+    if (SKEL_ARMS) for (const s of ["R", "L"]) {
+      // 腕: 肩から上げて大きく振る。前腕は少し遅れてひじで曲がる（普段はほんの少し揺れるだけ）
+      const ea = limbTime("arm" + s), D = LIMB_DUR["arm" + s];
+      let upper = Math.sin(t * 0.8 + (s === "L" ? 1.5 : 0)) * 3, fore = 0;
+      if (ea != null) {
+        const k = Math.min(1, ea * 5, (D - ea) * 3);
+        const w = ea * Math.PI * 2 * 1.8;
+        upper = k * (30 + 22 * Math.sin(w));
+        fore = k * (28 + 28 * Math.sin(w - 0.8));
+      }
+      set("ParamArm" + s + "A", upper); set("ParamArm" + s + "B", fore);
+    }
+    if (SKEL_LEGS) {
+      // 足踏み: 右はゆっくり大きく 2 回、左は小刻みに 3 回（ひざを曲げて足を上げる）
+      const er = limbTime("legR"), el = limbTime("legL");
+      const sR = er == null ? 0 : Math.max(0, Math.sin(er * Math.PI * 2 * 1.05)) * Math.min(1, (LIMB_DUR.legR - er) * 4);
+      const sL = el == null ? 0 : Math.max(0, Math.sin(el * Math.PI * 2 * 2)) * Math.min(1, (LIMB_DUR.legL - el) * 4);
+      set("ParamLegRA", 30 * sR); set("ParamLegRB", -45 * sR); set("ParamFootR", 5 * sR);
+      set("ParamLegLA", 18 * sL); set("ParamLegLB", -28 * sL); set("ParamFootL", 10 * sL);
+    }
+    // すそ: ふわっとなびいて、だんだんおさまる（横方向だけ）
+    const eh = limbTime("hem");
+    if (eh != null) hem += Math.sin(eh * Math.PI * 2 * 1.6) * Math.exp(-eh * 1.4);
+    set("ParamHemSway", clamp(hem, -1, 1));
+    // アホ毛: ぴょこんと跳ねて、ぷるぷるおさまる
+    const eg = limbTime("ahoge");
+    if (eg != null) ahoge += Math.sin(eg * Math.PI * 2 * 2.6) * Math.exp(-eg * 2.2);
+    set("ParamAhogeHop", clamp(ahoge, -1, 1));
+  }
   state.tailPhase += Math.min(dt, 0.1) * tailSpeed;
   tailParams.forEach((id, i) => setN(id, Math.sin(state.tailPhase - i * 0.8) * tailAmp));
   // 両手バタバタ: 待機中もときどき自分から。上寄り（-1 が上）に素早く振る
@@ -440,4 +570,5 @@ function frame(ms) {
 requestAnimationFrame(frame);
 
 // デバッグ・確認用
-window.viewer = { player, regionAt, react, flap, state };
+// frame(performance.now()) で 1 コマ進められる（画面が隠れて描画が止まるときの確認用）
+window.viewer = { player, regionAt, react, flap, state, frame };
