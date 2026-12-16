@@ -28,6 +28,12 @@ const pageModel = params.get("model") || document.documentElement.dataset.model;
 const MODEL_URL = pageModel ? new URL(pageModel, location.href).href : new URL(CONFIG.model, BASE).href;
 CONFIG.wasm = new URL(CONFIG.wasm, BASE).href;
 const DEBUG = params.has("debug");
+// おへそ: ページが <html data-navel="x,y,半径">（リグのキャンバス座標）を指定したら、
+// おなかの反応はこの円の中だけにする（体のほかの場所を触っても反応しない）
+const NAVEL = (() => {
+  const v = (document.documentElement.dataset.navel || "").split(",").map(Number);
+  return v.length === 3 && v.every(Number.isFinite) ? { x: v[0], y: v[1], r: v[2] } : null;
+})();
 
 const canvas = document.getElementById("stage");
 const fx = document.getElementById("fx");
@@ -78,6 +84,10 @@ const findParams = (re) => player.parameters.filter((id) => re.test(id));
 const tailParams = has("ParamTailWag") ? ["ParamTailWag"] : findParams(/tail|shippo|尻尾/i);
 // 腕のバタバタ: 肩を中心に回す専用パラメータ（-1 で上、+1 で下）
 const flapParams = ["ParamArmFlapL", "ParamArmFlapR"].filter(has);
+// 耳のピクピク: 付け根を中心に回す専用パラメータ（+1 で耳先が外向き）
+const earParams = ["ParamEarL", "ParamEarR"].filter(has);
+// 耳のメッシュ（耳パラメータがあるモデルだけ、耳を頭とは別の部位にする）
+const earMeshes = earParams.length ? player.meshIds.map((id, m) => (/(?<!w)ears?(?:[LR_-]|$)|耳/i.test(id) ? m : -1)).filter((m) => m >= 0) : [];
 const findExpression = (re) => player.expressions.find((id) => re.test(id)) ?? null;
 const EXP = {
   happy: findExpression(/smile|happy|joy|笑/i),
@@ -165,16 +175,21 @@ const meshPart = player.meshIds.map((id) => {
 });
 
 function regionAt(clientX, clientY) {
+  const [x, y] = player.toRig(clientX, clientY);
+  // 0) おへその円（後ろ髪などが体の後ろまで広がっていても、ここが最優先）
+  if (NAVEL && Math.hypot(x - NAVEL.x, y - NAVEL.y) <= NAVEL.r) return "belly";
+  // 0') 耳（頭のヒットエリアより先に見る）
+  if (earMeshes.some((m) => meshContains(m, x, y))) return "ear";
   // 1) モデルに設定されたヒットエリア
   const area = player.hitTest(clientX, clientY);
-  if (area) for (const part of ["tail", "head", "belly"]) if (CONFIG.match[part].test(area)) return part;
-  const [x, y] = player.toRig(clientX, clientY);
-  // 2) メッシュ（しっぽ → 頭 → おなか の優先順）
-  for (const part of ["tail", "head", "belly"]) {
+  if (area) for (const part of ["tail", "head", "belly"]) if (CONFIG.match[part].test(area)) return part === "belly" && NAVEL ? null : part; // おへそ以外の体は反応しない
+  // 2) メッシュ（しっぽ → 頭 → おなか の優先順。おへそ指定があればおなかは円で判定）
+  for (const part of NAVEL ? ["tail", "head"] : ["tail", "head", "belly"]) {
     for (let m = 0; m < meshPart.length; m++) {
       if (meshPart[m] === part && meshContains(m, x, y)) return part;
     }
   }
+  if (NAVEL) return null; // おへそ以外の体は反応しない
   // 3) 予備: キャラの枠内なら縦位置で頭／おなか
   if (bounds && x >= bounds.x0 && x <= bounds.x1 && y >= bounds.y0 && y <= bounds.y1) {
     const t = (y - bounds.y0) / (bounds.y1 - bounds.y0);
@@ -187,14 +202,16 @@ function drawZones() {
   if (!DEBUG) return;
   zonesSvg.style.display = "block";
   const { scale, left, top } = player.layout();
-  const colors = { head: "#6cf", belly: "#fc6", tail: "#f6c" };
+  const colors = { head: "#6cf", belly: "#fc6", tail: "#f6c", ear: "#9f6" };
   let out = "";
   for (let m = 0; m < meshPart.length; m++) {
     const part = meshPart[m];
     const b = part && meshBox(m);
     if (!b) continue;
+    if (NAVEL && part === "belly") continue;
     out += `<rect x="${b.x0 * scale + left}" y="${b.y0 * scale + top}" width="${(b.x1 - b.x0) * scale}" height="${(b.y1 - b.y0) * scale}" fill="none" stroke="${colors[part]}" stroke-dasharray="4 3"/>`;
   }
+  if (NAVEL) out += `<circle cx="${NAVEL.x * scale + left}" cy="${NAVEL.y * scale + top}" r="${NAVEL.r * scale}" fill="none" stroke="${colors.belly}" stroke-dasharray="4 3"/>`;
   zonesSvg.innerHTML = out;
 }
 
@@ -206,6 +223,7 @@ const state = {
   tailBoost: 0, // しっぽの振れ幅ブースト
   tailPhase: 0, // しっぽの振りの位相（速さが変わってもなめらかに）
   flap: null, // 両手バタバタ { t0, dur }
+  ear: null, // 耳のピクピク { t0 }
   nextIdleFlap: now() + 8 + Math.random() * 8, // 待機中に自分からバタバタする時刻
   lastExpression: null,
 };
@@ -216,6 +234,17 @@ function flap(dur = 1.6) {
   state.flap = { t0: now(), dur };
 }
 
+// 両耳をピクッ・ピクピクさせる（耳のパラメータがないモデルでは何もしない）
+function twitchEars() {
+  if (!earParams.length) return;
+  state.ear = { t0: now() };
+}
+// ピクッ（大きく1回）→ 少しあけて ピクピク（小さく2回）
+function earPose(e) {
+  const bump = (c, w, a) => a * Math.exp(-(((e - c) / w) ** 2));
+  return bump(0.07, 0.05, 1) + bump(0.4, 0.04, 0.75) + bump(0.54, 0.04, 0.75);
+}
+
 function setExpression(id) {
   if (id === state.lastExpression) return;
   state.lastExpression = id;
@@ -224,6 +253,11 @@ function setExpression(id) {
 
 function react(kind, x, y) {
   const t = now();
+  if (kind === "ear") { // 耳は表情や体の反応とは別に、耳だけピクピク
+    if (state.ear && t - state.ear.t0 < 0.7) return;
+    twitchEars(); pop(x, y, "!"); vibrate([10, 60, 10, 30, 10]);
+    return;
+  }
   const cur = state.reaction;
   if (cur && cur.kind === kind && t - cur.t0 < 0.25) return; // 連打の重複を抑える
   const dur = { head: 1.8, belly: 1.6, tail: 2.2 }[kind];
@@ -255,6 +289,7 @@ canvas.addEventListener("pointermove", (e) => {
     if (Math.random() < d / 600) pop(e.clientX, e.clientY, pointer.part === "head" ? "♡" : "…♪");
   }
   if (pointer.part === "tail") state.tailBoost = 1;
+  if (pointer.part === "ear" && pointer.dist > 30) react("ear", e.clientX, e.clientY); // なでると何度もピクピク
 });
 const endPointer = (e) => {
   if (!pointer || e.pointerId !== pointer.id) return;
@@ -368,6 +403,16 @@ function frame(ms) {
       }
     }
     flapParams.forEach((id) => set(id, arm));
+  }
+  // 耳のピクピク（右耳は少し遅れて動く）
+  if (earParams.length) {
+    let l = 0, r = 0;
+    if (state.ear) {
+      const e = now() - state.ear.t0;
+      if (e > 0.8) state.ear = null;
+      else { l = earPose(e); r = earPose(e - 0.025); }
+    }
+    set("ParamEarL", l); set("ParamEarR", r);
   }
   // しっぽにパラメータがない（物理だけの）モデルでは横風でゆらす
   if (!tailParams.length && player.wind) player.wind(Math.sin(state.tailPhase) * tailAmp * 2, 0);
