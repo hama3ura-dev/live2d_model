@@ -1,13 +1,15 @@
-// スマホ縦画面用 Live2D ビューア（PSD2Live の Web 書き出し .p2lrt を再生）
-//   - 何もしないとき: 呼吸・まばたき・小さな揺れ・しっぽのゆらゆら
-//   - 頭 / おなか / しっぽ をタップ・なでると反応
-//   - 両手バタバタ（ParamArmFlapL/R があるモデル）: 頭をタップしたときと、待機中にときどき
-// モデルは ?model=model/xxx.p2lrt で切り替え（既定は CONFIG.model）。?debug=1 で判定範囲を表示。
-import { P2LPlayer } from "./p2l.js";
+// 長ぬこ の Live2D ビューア（スマホ縦画面用、PSD2Live の Web 書き出し .p2lrt を再生）
+//   - 何もしないとき: 呼吸・まばたき・小さな揺れ・アホ毛とすそのゆらゆら
+//   - 頭: アホ毛がぴょこん、頭をゆっくり揺らし、目を見開く → 目を閉じて口を大きくあける
+//   - 右手 / 左手: その手だけ大きく振る（ひじで曲げる）
+//   - 右足 / 左足: 足踏み（右はゆっくり 2 回、左は小刻みに 3 回）
+//   - おなか: 体をよじる / シャツのすそ: 横になびく / しっぽ: 大きく振る
+// p2l.js と p2l_runtime.wasm は ../common/ を使う。?debug=1 で判定範囲を表示。
+import { P2LPlayer } from "../common/p2l.js";
 
 const CONFIG = {
-  model: "model/nanachi.p2lrt",
-  wasm: "p2l_runtime.wasm",
+  model: "pink_cat.p2lrt",
+  wasm: "../common/p2l_runtime.wasm",
   // 画面に対するキャラの大きさ（1 = 縦いっぱい）。上下の余白を少し残す。
   fill: 0.96,
   // 当たり判定: ヒットエリア名やメッシュ ID をこの正規表現で部位に振り分ける（tail を優先）
@@ -28,13 +30,6 @@ const pageModel = params.get("model") || document.documentElement.dataset.model;
 const MODEL_URL = pageModel ? new URL(pageModel, location.href).href : new URL(CONFIG.model, BASE).href;
 CONFIG.wasm = new URL(CONFIG.wasm, BASE).href;
 const DEBUG = params.has("debug");
-// おへそ: ページが <html data-navel="x,y,半径">（リグのキャンバス座標）を指定したら、
-// おなかの反応はこの円の中だけにする（体のほかの場所を触っても反応しない）
-const NAVEL = (() => {
-  const v = (document.documentElement.dataset.navel || "").split(",").map(Number);
-  return v.length === 3 && v.every(Number.isFinite) ? { x: v[0], y: v[1], r: v[2] } : null;
-})();
-
 const canvas = document.getElementById("stage");
 const fx = document.getElementById("fx");
 const msg = document.getElementById("msg");
@@ -70,7 +65,7 @@ let player;
 try {
   player = await P2LPlayer.create(canvas, CONFIG.wasm, MODEL_URL);
 } catch (e) {
-  showMessage(`モデルを読み込めませんでした: ${MODEL_URL}\n${e.message}\n\nPSD2Live の Web 書き出しの .p2lrt を viewer/model/ に置いてください。`);
+  showMessage(`モデルを読み込めませんでした: ${MODEL_URL}\n${e.message}\n\nPSD2Live の Web 書き出しの .p2lrt を pink_cat/ フォルダに置いてください。`);
   throw e;
 }
 player.stop(); // 独自ループで回す（パラメータを毎フレーム重ねるため）
@@ -79,21 +74,11 @@ const P = new Set(player.parameters);
 const has = (id) => P.has(id);
 const ranges = Object.fromEntries(player.parameterRanges().map((r) => [r.id, r]));
 const findParams = (re) => player.parameters.filter((id) => re.test(id));
-// しっぽ: 付け根を中心に回す専用パラメータ ParamTailWag があればそれで大きく振る
-// （物理演算のパラメータは毎フレーム上書きされ、ほとんど動かないため）
-// PSD2Live のボーンで作ったモデルは「しっぽ振り」(ParamSkelTailSwing) で振る
-const tailParams = has("ParamTailWag") ? ["ParamTailWag"] : has("ParamSkelTailSwing") ? ["ParamSkelTailSwing"] : findParams(/tail|shippo|尻尾/i);
-// 腕のバタバタ: 肩を中心に回す専用パラメータ（-1 で上、+1 で下）
-const flapParams = ["ParamArmFlapL", "ParamArmFlapR"].filter(has);
-// 耳のピクピク: 付け根を中心に回す専用パラメータ（+1 で耳先が外向き）
-const earParams = ["ParamEarL", "ParamEarR"].filter(has);
-// 耳のメッシュ（耳パラメータがあるモデルだけ、耳を頭とは別の部位にする）
-const earMeshes = earParams.length ? player.meshIds.map((id, m) => (/(?<!w)ears?(?:[LR_-]|$)|耳/i.test(id) ? m : -1)).filter((m) => m >= 0) : [];
-// 部位ごとに動かせるモデル（長ぬこなど）: 手・足・シャツのすそ・アホ毛を、それぞれ単独で動かす
+// しっぽ: PSD2Live のボーンで作った「しっぽ振り」(ParamSkelTailSwing) で振る
+const tailParams = has("ParamSkelTailSwing") ? ["ParamSkelTailSwing"] : findParams(/tail|shippo|尻尾/i);
+// 手・足・シャツのすそ・アホ毛を、それぞれ単独で動かす
 //   腕・足: PSD2Live のボーン（ParamArmRA 上腕 / ParamArmRB 前腕、ParamLegRA ふともも / ParamLegRB すね / ParamFootR 足、単位は度）
 //   ParamHemSway すそ（-1..1）/ ParamAhogeHop アホ毛（-1..1）
-// ページが <html data-reactions="naganuko"> なら、頭とおなかの反応も長ぬこ用にする
-const STYLE = document.documentElement.dataset.reactions || "";
 const SKEL_ARMS = has("ParamArmRA") && has("ParamArmLA");
 const SKEL_LEGS = has("ParamLegRA") && has("ParamLegLA");
 const meshIdx = (re) => player.meshIds.map((id, m) => (re.test(id) ? m : -1)).filter((m) => m >= 0);
@@ -210,20 +195,15 @@ function regionAt(clientX, clientY) {
   const [x, y] = player.toRig(clientX, clientY);
   const limb = limbAt(x, y);
   if (limb) return limb;
-  // 0) おへその円（後ろ髪などが体の後ろまで広がっていても、ここが最優先）
-  if (NAVEL && Math.hypot(x - NAVEL.x, y - NAVEL.y) <= NAVEL.r) return "belly";
-  // 0') 耳（頭のヒットエリアより先に見る）
-  if (earMeshes.some((m) => meshContains(m, x, y))) return "ear";
   // 1) モデルに設定されたヒットエリア
   const area = player.hitTest(clientX, clientY);
-  if (area) for (const part of ["tail", "head", "belly"]) if (CONFIG.match[part].test(area)) return part === "belly" && NAVEL ? null : part; // おへそ以外の体は反応しない
-  // 2) メッシュ（しっぽ → 頭 → おなか の優先順。おへそ指定があればおなかは円で判定）
-  for (const part of NAVEL ? ["tail", "head"] : ["tail", "head", "belly"]) {
+  if (area) for (const part of ["tail", "head", "belly"]) if (CONFIG.match[part].test(area)) return part;
+  // 2) メッシュ（しっぽ → 頭 → おなか の優先順）
+  for (const part of ["tail", "head", "belly"]) {
     for (let m = 0; m < meshPart.length; m++) {
       if (meshPart[m] === part && meshContains(m, x, y)) return part;
     }
   }
-  if (NAVEL) return null; // おへそ以外の体は反応しない
   // 3) 予備: キャラの枠内なら縦位置で頭／おなか
   if (bounds && x >= bounds.x0 && x <= bounds.x1 && y >= bounds.y0 && y <= bounds.y1) {
     const t = (y - bounds.y0) / (bounds.y1 - bounds.y0);
@@ -236,7 +216,7 @@ function drawZones() {
   if (!DEBUG) return;
   zonesSvg.style.display = "block";
   const { scale, left, top } = player.layout();
-  const colors = { head: "#6cf", belly: "#fc6", tail: "#f6c", ear: "#9f6", limb: "#f96" };
+  const colors = { head: "#6cf", belly: "#fc6", tail: "#f6c", limb: "#f96" };
   let out = "";
   for (const m of [...topMeshes, ...armMeshes, ...legMeshes]) {
     const b = meshBox(m);
@@ -246,10 +226,8 @@ function drawZones() {
     const part = meshPart[m];
     const b = part && meshBox(m);
     if (!b) continue;
-    if (NAVEL && part === "belly") continue;
     out += `<rect x="${b.x0 * scale + left}" y="${b.y0 * scale + top}" width="${(b.x1 - b.x0) * scale}" height="${(b.y1 - b.y0) * scale}" fill="none" stroke="${colors[part]}" stroke-dasharray="4 3"/>`;
   }
-  if (NAVEL) out += `<circle cx="${NAVEL.x * scale + left}" cy="${NAVEL.y * scale + top}" r="${NAVEL.r * scale}" fill="none" stroke="${colors.belly}" stroke-dasharray="4 3"/>`;
   zonesSvg.innerHTML = out;
 }
 
@@ -260,29 +238,9 @@ const state = {
   look: { x: 0, y: 0, tx: 0, ty: 0 },
   tailBoost: 0, // しっぽの振れ幅ブースト
   tailPhase: 0, // しっぽの振りの位相（速さが変わってもなめらかに）
-  flap: null, // 両手バタバタ { t0, dur }
-  ear: null, // 耳のピクピク { t0 }
   limb: {}, // 手・足・すそ・アホ毛の動き始めの時刻 { armR, armL, legR, legL, hem, ahoge }
-  nextIdleFlap: now() + 8 + Math.random() * 8, // 待機中に自分からバタバタする時刻
   lastExpression: null,
 };
-
-// 両手を上下にバタバタさせる（腕のパラメータがないモデルでは何もしない）
-function flap(dur = 1.6) {
-  if (!flapParams.length) return;
-  state.flap = { t0: now(), dur };
-}
-
-// 両耳をピクッ・ピクピクさせる（耳のパラメータがないモデルでは何もしない）
-function twitchEars() {
-  if (!earParams.length) return;
-  state.ear = { t0: now() };
-}
-// ピクッ（大きく1回）→ 少しあけて ピクピク（小さく2回）
-function earPose(e) {
-  const bump = (c, w, a) => a * Math.exp(-(((e - c) / w) ** 2));
-  return bump(0.07, 0.05, 1) + bump(0.4, 0.04, 0.75) + bump(0.54, 0.04, 0.75);
-}
 
 // 手・足・すそ・アホ毛の動きの長さ（秒）
 const LIMB_DUR = { armR: 1.8, armL: 1.8, legR: 1.9, legL: 1.5, hem: 2.4, ahoge: 2.2 };
@@ -303,11 +261,6 @@ function setExpression(id) {
 
 function react(kind, x, y) {
   const t = now();
-  if (kind === "ear") { // 耳は表情や体の反応とは別に、耳だけピクピク
-    if (state.ear && t - state.ear.t0 < 0.7) return;
-    twitchEars(); pop(x, y, "!"); vibrate([10, 60, 10, 30, 10]);
-    return;
-  }
   if (LIMB_DUR[kind]) { // 手・足・すそは、それぞれ単独で動く（ほかの反応と重なってよい）
     const t0 = state.limb[kind];
     if (t0 != null && t - t0 < 0.35) return;
@@ -318,14 +271,11 @@ function react(kind, x, y) {
   }
   const cur = state.reaction;
   if (cur && cur.kind === kind && t - cur.t0 < 0.25) return; // 連打の重複を抑える
-  const NAGA = STYLE === "naganuko";
-  if (NAGA && kind === "belly") kind = "twist"; // 体のヒットエリアに当たったときも、よじる反応にする
-  const dur = { head: NAGA ? 2.8 : 1.8, belly: 1.6, tail: 2.2, twist: 2.4 }[kind];
+  if (kind === "belly") kind = "twist"; // 体のヒットエリアに当たったときも、よじる反応にする
+  const dur = { head: 2.8, tail: 2.2, twist: 2.4 }[kind];
   state.reaction = { kind, t0: t, dur };
-  if (kind === "head" && NAGA) { setExpression(null); state.limb.ahoge = t; pop(x, y, "!"); vibrate([15, 40, 15]); return; }
+  if (kind === "head") { setExpression(null); state.limb.ahoge = t; pop(x, y, "!"); vibrate([15, 40, 15]); return; }
   if (kind === "twist") { setExpression(null); pop(x, y, "♪"); vibrate(20); return; }
-  if (kind === "head") { setExpression(EXP.happy); pop(x, y, "♪"); flap(); } // うれしくてバタバタ
-  if (kind === "belly") { setExpression(null); pop(x, y, "!?"); vibrate(30); } // 表情はフレームごとに直接つける（目をつむって O の口）
   if (kind === "tail") { state.tailBoost = 1; setExpression(EXP.surprised ?? EXP.happy); pop(x, y, "!"); vibrate([20, 40, 20]); }
 }
 
@@ -351,7 +301,6 @@ canvas.addEventListener("pointermove", (e) => {
     if (Math.random() < d / 600) pop(e.clientX, e.clientY, pointer.part === "head" ? "♡" : "…♪");
   }
   if (pointer.part === "tail") state.tailBoost = 1;
-  if (pointer.part === "ear" && pointer.dist > 30) react("ear", e.clientX, e.clientY); // なでると何度もピクピク
 });
 const endPointer = (e) => {
   if (!pointer || e.pointerId !== pointer.id) return;
@@ -405,7 +354,7 @@ function frame(ms) {
     } else {
       const k = pulse(p);
       const e = now() - r.t0;
-      if (r.kind === "head" && STYLE === "naganuko") {
+      if (r.kind === "head") {
         // 頭をゆっくり左右にゆらす
         const sway = Math.sin(e * Math.PI * 2 * 0.45) * Math.min(1, e * 3, (1 - p) * 4);
         angleZ += sway * 0.7;
@@ -431,20 +380,6 @@ function frame(ms) {
         angleX += -0.6 * tw; angleZ += -0.25 * tw;
         hem += 0.35 * Math.sin(e * Math.PI * 2 * 0.8 - 0.8) * k; // すそが少し遅れてついてくる
         eyeSmile = 0.5 * k; mouthForm = 0.6 * k; cheek = 0.4 * k;
-      } else if (r.kind === "head") {
-        angleZ += Math.sin(t * 3) * 0.35 * k; // うれしそうに首をかしげる
-        angleY += -0.25 * k;
-        eyeSmile = k; eyeOpen = 1 - 0.7 * k; mouthForm = k; cheek = 0.6 * k;
-        tailAmp = 0.7; tailSpeed = 12;
-      } else if (r.kind === "belly") {
-        bodyY += -0.6 * k; // びくっと身を引く
-        angleY += 0.4 * k;
-        bodyZ += Math.sin(t * 14) * 0.15 * k * (1 - p);
-        // おへそ: 目をぎゅっとつむって口を O の形に（すぐ閉じて、終わりにゆっくり戻す）
-        const kk = Math.min(1, p * 8, (1 - p) * 3);
-        eyeOpen = 1 - kk; mouthO = kk; mouthOpen = 0.5 * kk; mouthForm = -0.6 * kk;
-        cheek = kk;
-        tailAmp = 0.8; tailSpeed = 14;
       } else if (r.kind === "tail") {
         angleX += -0.5 * k; // 振り返るように
         bodyX += -0.4 * k;
@@ -477,7 +412,7 @@ function frame(ms) {
   setN("ParamMouthForm", mouthForm);
   setN("ParamMouthOpenY", mouthOpen ?? 0);
   setN("ParamO", mouthO); setN("ParamMouthFunnel", mouthO);
-  if (STYLE === "naganuko") { // ほかのモデルでは待機モーションの眉などを上書きしない
+  { // 上半身のひねり・口・眉
     set("ParamSkelUpperBody", upperBody);
     // 口の開閉は待機モーションに上書きされるため、ランタイムのリップシンクで開ける
     player.lipSync(mouthOpen ?? 0);
@@ -517,33 +452,6 @@ function frame(ms) {
   }
   state.tailPhase += Math.min(dt, 0.1) * tailSpeed;
   tailParams.forEach((id, i) => setN(id, Math.sin(state.tailPhase - i * 0.8) * tailAmp));
-  // 両手バタバタ: 待機中もときどき自分から。上寄り（-1 が上）に素早く振る
-  if (flapParams.length) {
-    if (!state.flap && !state.reaction && !pointer && now() > state.nextIdleFlap) {
-      flap(1.4);
-      state.nextIdleFlap = now() + 12 + Math.random() * 10;
-    }
-    let arm = 0;
-    if (state.flap) {
-      const p = (now() - state.flap.t0) / state.flap.dur;
-      if (p >= 1) state.flap = null;
-      else {
-        const k = Math.min(1, p * 6, (1 - p) * 4); // 立ち上がりと終わりをなめらかに
-        arm = (-0.35 + Math.sin((now() - state.flap.t0) * Math.PI * 2 * 3.2) * 0.65) * k;
-      }
-    }
-    flapParams.forEach((id) => set(id, arm));
-  }
-  // 耳のピクピク（右耳は少し遅れて動く）
-  if (earParams.length) {
-    let l = 0, r = 0;
-    if (state.ear) {
-      const e = now() - state.ear.t0;
-      if (e > 0.8) state.ear = null;
-      else { l = earPose(e); r = earPose(e - 0.025); }
-    }
-    set("ParamEarL", l); set("ParamEarR", r);
-  }
   // しっぽにパラメータがない（物理だけの）モデルでは横風でゆらす
   if (!tailParams.length && player.wind) player.wind(Math.sin(state.tailPhase) * tailAmp * 2, 0);
 
@@ -571,4 +479,4 @@ requestAnimationFrame(frame);
 
 // デバッグ・確認用
 // frame(performance.now()) で 1 コマ進められる（画面が隠れて描画が止まるときの確認用）
-window.viewer = { player, regionAt, react, flap, state, frame };
+window.viewer = { player, regionAt, react, state, frame };
